@@ -24,6 +24,7 @@ import Data.Char (isDigit, isSpace, toLower)
 import Data.IORef
 import qualified Data.List as L
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Tenet.Expr
 import Tenet.Name
 
@@ -297,10 +298,25 @@ getConst env n = findConst env n >>= maybe (kerr ("unknown constant '" ++ showNa
 containsConst :: Env -> Name -> IO Bool
 containsConst env n = maybe False (const True) <$> findConst env n
 
+primCacheDeps :: S.Set Name
+primCacheDeps = S.fromList $ map nameOf
+  [ ["Nat"], ["Nat", "zero"], ["Nat", "succ"], ["Nat", "pred"]
+  , ["Nat", "add"], ["Nat", "sub"], ["Nat", "mul"], ["Nat", "pow"]
+  , ["Nat", "beq"], ["Nat", "ble"], ["Nat", "div"], ["Nat", "mod"]
+  , ["Nat", "gcd"], ["Nat", "land"], ["Nat", "lor"], ["Nat", "xor"]
+  , ["Nat", "shiftLeft"], ["Nat", "shiftRight"]
+  , ["String"], ["String", "mk"], ["String", "ofList"]
+  , ["Char"], ["Char", "ofNat"], ["List"], ["List", "cons"], ["List", "nil"]
+  , ["Bool"], ["Bool", "true"], ["Bool", "false"]
+  ]
+
 -- | Add a constant without checking it. Reserved for constants the kernel derived itself.
 addCore :: Env -> ConstantInfo -> IO ()
-addCore env c = modifyIORef' (envData env) $ \d ->
-  d { edConsts = M.insert (ciName c) c (edConsts d), edOwn = c : edOwn d }
+addCore env c = do
+  modifyIORef' (envData env) $ \d ->
+    d { edConsts = M.insert (ciName c) c (edConsts d), edOwn = c : edOwn d }
+  -- A later String.ofList switches stringLiteralConstructor away from String.mk, so cached checks go stale.
+  when (S.member (ciName c) primCacheDeps) $ writeIORef (envPrims env) M.empty
 
 quotInitialized :: Env -> IO Bool
 quotInitialized env = edQuot <$> readIORef (envData env)
@@ -337,4 +353,4 @@ snapshotEnv :: Env -> IO EnvData
 snapshotEnv env = readIORef (envData env)
 
 restoreEnv :: Env -> EnvData -> IO ()
-restoreEnv env = writeIORef (envData env)
+restoreEnv env d = writeIORef (envData env) d >> writeIORef (envPrims env) M.empty

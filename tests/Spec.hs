@@ -174,6 +174,25 @@ main = do
   onDisk <- filter ((== ".ndjson") . takeExtension) <$> listDirectory (fixtures </> "invalid")
   test "every file in invalid/ has a manifest entry, and the reverse" (sort onDisk == sort listed)
 
+  -- forged Nat in Prop and forged Nat.beq over collapsed Bool
+  do
+    let hdr = "{\"meta\":{\"exporter\":{\"name\":\"x\",\"version\":\"0\"},\"lean\":{\"githash\":\"\",\"version\":\"n/a\"},\"format\":{\"version\":\"3.1.0\"}}}"
+    rNatProp <- checkLines defaultCheckOptions { coSilent = True }
+      [ hdr
+      , "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Nat\"}}"
+      , "{\"in\":2,\"str\":{\"pre\":1,\"str\":\"zero\"}}"
+      , "{\"in\":3,\"str\":{\"pre\":1,\"str\":\"succ\"}}"
+      , "{\"in\":4,\"str\":{\"pre\":0,\"str\":\"x\"}}"
+      , "{\"in\":5,\"str\":{\"pre\":0,\"str\":\"bad\"}}"
+      , "{\"ie\":0,\"sort\":0}"
+      , "{\"ie\":1,\"const\":{\"name\":1,\"us\":[]}}"
+      , "{\"ie\":2,\"forallE\":{\"binderInfo\":\"default\",\"body\":1,\"name\":4,\"type\":1}}"
+      , "{\"ie\":3,\"natVal\":\"3\"}"
+      , "{\"inductive\":{\"ctors\":[{\"cidx\":0,\"induct\":1,\"isUnsafe\":false,\"levelParams\":[],\"name\":2,\"numFields\":0,\"numParams\":0,\"type\":1},{\"cidx\":1,\"induct\":1,\"isUnsafe\":false,\"levelParams\":[],\"name\":3,\"numFields\":1,\"numParams\":0,\"type\":2}],\"recs\":[],\"types\":[{\"all\":[1],\"ctors\":[2,3],\"isRec\":true,\"isReflexive\":false,\"isUnsafe\":false,\"levelParams\":[],\"name\":1,\"numIndices\":0,\"numNested\":0,\"numParams\":0,\"type\":0}]}}"
+      , "{\"def\":{\"all\":[5],\"hints\":{\"regular\":1},\"levelParams\":[],\"name\":5,\"safety\":\"safe\",\"type\":1,\"value\":3}}"
+      ]
+    test "Nat living in Prop is rejected as a literal type" (map (showName . fName) (rFailures rNatProp) == ["bad"])
+
   n <- readIORef total
   f <- readIORef failures
   putStrLn (show (n - f) ++ " of " ++ show n ++ " tests passed")
