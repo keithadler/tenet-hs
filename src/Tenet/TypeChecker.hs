@@ -479,11 +479,11 @@ inferLit :: TC -> Literal -> IO Expr
 inferLit tc = \case
   NatLit n -> do
     checkNatSize (byteCount n)
-    ok <- shortcut tc PNatLiteralType
+    ok <- primitiveOk (tcEnv tc) PNatLiteralType
     unless ok $ kerr "a numeric literal needs Nat to be the inductive type it denotes, with constructors Nat.zero and Nat.succ; this environment declares something else under that name"
     pure natE
   StrLit _ -> do
-    ok <- shortcut tc PStringLiteralType
+    ok <- primitiveOk (tcEnv tc) PStringLiteralType
     unless ok $ kerr "a string literal needs String to be the type it denotes, reachable from a list of characters; this environment declares something else under that name"
     pure stringE
 
@@ -630,8 +630,14 @@ tryReduceRec tc e recName recLevels whnf' = do
         isProof <- if eta437 then infer tc major1 >>= isProp tc else pure False
         major2 <- if isProof then pure major1 else whnf' major1
         major3 <- case major2 of
-          Lit (NatLit n) -> pure (natLitToConstructor n)
-          Lit (StrLit s) -> fire StringLitToCtor >> stringLitToConstructor (tcEnv tc) s >>= whnf'
+          Lit (NatLit n) -> do
+            ok <- primitiveOk (tcEnv tc) PNatLiteralType
+            pure (if ok then natLitToConstructor n else major2)
+          Lit (StrLit s) -> do
+            ok <- primitiveOk (tcEnv tc) PStringLiteralType
+            if ok
+              then fire StringLitToCtor >> stringLitToConstructor (tcEnv tc) s >>= whnf'
+              else pure major2
           _ -> toCtorWhenStructure tc rec major2 whnf'
         case recRuleFor rec major3 of
           Nothing -> pure Nothing
@@ -684,7 +690,11 @@ reduceRecursor tc e hd cheapRec cheapProj = case hd of
 reduceProjCore :: TC -> Expr -> Name -> Int -> IO (Maybe Expr)
 reduceProjCore tc c0 sname idx = do
   c <- case c0 of
-    Lit (StrLit s) -> fire StringLitToCtor >> stringLitToConstructor (tcEnv tc) s >>= whnf tc
+    Lit (StrLit s) -> do
+      ok <- primitiveOk (tcEnv tc) PStringLiteralType
+      if ok
+        then fire StringLitToCtor >> stringLitToConstructor (tcEnv tc) s >>= whnf tc
+        else pure c0
     _ -> pure c0
   case getAppFn c of
     Const n _ -> do
@@ -809,7 +819,7 @@ getNatVal _ = 0
 -- | Whether the constant behind an accelerated path is the primitive it is named after. Dispatching on the name
 -- alone lets an export declare @Nat.add@ as something else and have the kernel compute addition anyway.
 shortcut :: TC -> Primitive -> IO Bool
-shortcut tc p = if tcSkipPrims tc then pure True else primitiveOk (tcEnv tc) p
+shortcut tc p = if tcSkipPrims tc then pure False else primitiveOk (tcEnv tc) p
 
 natArgs :: TC -> Expr -> IO (Maybe (Integer, Integer))
 natArgs tc (App (App _ a1) a2) = do
@@ -1172,10 +1182,15 @@ isNatSucc = \case
   _ -> Nothing
 
 isDefEqOffset :: TC -> Expr -> Expr -> IO LB
-isDefEqOffset tc t s
-  | isNatZero t && isNatZero s = fire DefEqOffset >> pure LTrue
-  | Just pt <- isNatSucc t, Just ps <- isNatSucc s = fire DefEqOffset >> (toLB <$> isDefEqCore tc pt ps)
-  | otherwise = pure LUndef
+isDefEqOffset tc t s = do
+  ok <- if isNatLit t || isNatLit s then primitiveOk (tcEnv tc) PNatLiteralType else pure True
+  if not ok
+    then pure LUndef
+    else if isNatZero t && isNatZero s
+      then fire DefEqOffset >> pure LTrue
+      else case (isNatSucc t, isNatSucc s) of
+        (Just pt, Just ps) -> fire DefEqOffset >> (toLB <$> isDefEqCore tc pt ps)
+        _ -> pure LUndef
 
 data DR = DRTrue | DRFalse | DRUndef Expr Expr
 
@@ -1243,10 +1258,12 @@ lazyDeltaProjReduction tc tn0 sn0 sname idx = loop tn0 sn0
 tryStringLitExpansionCore :: TC -> Expr -> Expr -> IO LB
 tryStringLitExpansionCore tc t s = case (t, s) of
   (Lit (StrLit str), App (Const c []) _) -> do
-    ctor <- stringLiteralConstructor (tcEnv tc)
-    if c /= ctor then pure LUndef else do
-      e <- stringLitToConstructor (tcEnv tc) str >>= whnf tc
-      toLB <$> isDefEqCore tc e s
+    ok <- primitiveOk (tcEnv tc) PStringLiteralType
+    if not ok then pure LUndef else do
+      ctor <- stringLiteralConstructor (tcEnv tc)
+      if c /= ctor then pure LUndef else do
+        e <- stringLitToConstructor (tcEnv tc) str >>= whnf tc
+        toLB <$> isDefEqCore tc e s
   _ -> pure LUndef
 
 tryStringLitExpansion :: TC -> Expr -> Expr -> IO LB
@@ -1281,10 +1298,13 @@ isDefEqCore tc t s = do
     LUndef -> do
       eager <- readIORef (tcEager tc)
       -- Proofs by reflection: a closed term against `Bool.true` is fully reduced.
-      reflected <-
-        if (not (hasFVar t) || eager) && isConstOf s nBoolTrue
-          then (\w -> isConstOf w nBoolTrue) <$> whnf tc t
-          else pure False
+      reflected <- case s of
+        Const sn lb | sn == nBoolTrue && (not (hasFVar t) || eager) -> do
+          w <- whnf tc t
+          pure $ case w of
+            Const wn la | wn == nBoolTrue -> levelsEquiv la lb
+            _ -> False
+        _ -> pure False
       if reflected then fire DefEqReflect >> pure True else do
         -- Lean 4.37 (lean4#15103) asks about proof irrelevance before normalizing either side, so that a proof is
         -- never reduced here; earlier kernels ask after.
@@ -1418,27 +1438,39 @@ sameType env declared expected
         Left ex | Just (KernelError _) <- fromException ex -> pure False
                 | otherwise -> throwIO ex
 
+isSafePrimInfo :: ConstantInfo -> Bool
+isSafePrimInfo c = null (ciLParams c) && not (ciIsUnsafe c) && case ciKind c of
+  KDef { kSafety = sy } -> sy == Safe
+  _ -> True
+
 checkPrimCore :: Env -> Primitive -> IO Bool
 checkPrimCore env p
   | p == PStringLiteralType = checkStringLiteralType env
+  | p == PNatLiteralType = checkNatLiteralType env
   | otherwise = do
-      mnat <- findConst env nNat
-      case mnat of
-        Just ConstantInfo { ciKind = KInduct { kNumParams = 0, kNumIndices = 0, kCtors = [z, s] } }
-          | z == nNatZero && s == nNatSucc -> do
-              mz <- findConst env nNatZero
-              ms <- findConst env nNatSucc
-              case (mz, ms) of
-                (Just zi@ConstantInfo { ciKind = KCtor {} }, Just si@ConstantInfo { ciKind = KCtor {} })
-                  | ciType zi == natE && ciType si == mkArrow natE natE ->
-                      if p == PNatLiteralType then pure True else checkOp
-                _ -> pure False
-        _ -> pure False
+      natOk <- primitiveOk env PNatLiteralType
+      if not natOk then pure False else checkOp
   where
     nat = natE
     zero = natZeroE
     succE e = App (Const nNatSucc []) e
     ok q = primitiveOk env q
+    checkNatLiteralType = do
+      mnat <- findConst env nNat
+      case mnat of
+        Just ni@ConstantInfo { ciLParams = [], ciKind = KInduct { kNumParams = 0, kNumIndices = 0, kCtors = [z, s] } }
+          | not (ciIsUnsafe ni) && z == nNatZero && s == nNatSucc -> do
+              tyOk <- sameType env (ciType ni) (Sort (LSucc LZero))
+              if not tyOk then pure False else do
+                mz <- findConst env nNatZero
+                ms <- findConst env nNatSucc
+                case (mz, ms) of
+                  (Just zi@ConstantInfo { ciKind = KCtor { kInduct = iz } },
+                   Just si@ConstantInfo { ciKind = KCtor { kInduct = is' } })
+                    | isSafePrimInfo zi && isSafePrimInfo si && iz == nNat && is' == nNat ->
+                        pure (ciType zi == natE && ciType si == mkArrow natE natE)
+                  _ -> pure False
+        _ -> pure False
     checkOp = do
       let name = primName p
       minfo <- findConst env name
@@ -1447,7 +1479,7 @@ checkPrimCore env p
         _ -> pure False
     opWith info
       | p == PNatSucc = case ciKind info of
-          KCtor {} -> sameType env (ciType info) (mkArrow nat nat)
+          KCtor {} | not (ciIsUnsafe info) -> sameType env (ciType info) (mkArrow nat nat)
           _ -> pure False
       | otherwise = case ciKind info of
           KDef { kSafety = Safe } -> defWith info
@@ -1456,31 +1488,41 @@ checkPrimCore env p
       let toBool = p `elem` [PNatBeq, PNatBle]
           result = if toBool then Const (nameOf ["Bool"]) [] else nat
           expected = if p == PNatPred then mkArrow nat nat else mkArrow nat (mkArrow nat result)
-      boolOk <- if toBool then containsConst env (nameOf ["Bool"]) else pure True
+      boolOk <- if toBool
+        then do
+          mb <- findConst env (nameOf ["Bool"])
+          mt <- findConst env nBoolTrue
+          mf <- findConst env nBoolFalse
+          pure $ case (mb, mt, mf) of
+            (Just b, Just t, Just f) -> isSafePrimInfo b && isSafePrimInfo t && isSafePrimInfo f
+            _ -> False
+        else pure True
       tyOk <- sameType env (ciType info) expected
-      if not boolOk || not tyOk then pure False else equations
-    equations = do
+      if not boolOk || not tyOk then pure False else equations toBool
+    equations toBool = do
       tc <- skipTC env
-      x <- mkLocalDecl tc (nameStr "x") nat BDefault
-      y <- mkLocalDecl tc (nameStr "y") nat BDefault
-      let f = Const (primName p) []
-          ap1 a = App f a
-          ap2 a b = mkApp f [a, b]
-          eq a b = isDefEq tc a b
-          trueE = Const (nameOf ["Bool", "true"]) []
-          falseE = Const (nameOf ["Bool", "false"]) []
-          natC s = Const (nameOf ["Nat", s]) []
-      case p of
-        PNatPred -> allM id [eq (ap1 zero) zero, eq (ap1 (succE x)) x]
-        PNatAdd -> allM id [eq (ap2 x zero) x, eq (ap2 x (succE y)) (succE (ap2 x y))]
-        PNatSub -> allM id [ok PNatPred, eq (ap2 x zero) x, eq (ap2 x (succE y)) (App (natC "pred") (ap2 x y))]
-        PNatMul -> allM id [ok PNatAdd, eq (ap2 x zero) zero, eq (ap2 x (succE y)) (mkApp (natC "add") [ap2 x y, x])]
-        PNatPow -> allM id [ok PNatMul, eq (ap2 x zero) (succE zero), eq (ap2 x (succE y)) (mkApp (natC "mul") [ap2 x y, x])]
-        PNatBeq -> allM id [ eq (ap2 zero zero) trueE, eq (ap2 zero (succE y)) falseE
-                           , eq (ap2 (succE x) zero) falseE, eq (ap2 (succE x) (succE y)) (ap2 x y) ]
-        PNatBle -> allM id [ eq (ap2 zero zero) trueE, eq (ap2 zero (succE y)) trueE
-                           , eq (ap2 (succE x) zero) falseE, eq (ap2 (succE x) (succE y)) (ap2 x y) ]
-        _ -> allM (\(a, b, r) -> eq (ap2 (mkNatLit a) (mkNatLit b)) (mkNatLit r)) (samples p)
+      distinctBool <- if toBool then not <$> isDefEq tc boolTrueE boolFalseE else pure True
+      if not distinctBool then pure False else do
+        x <- mkLocalDecl tc (nameStr "x") nat BDefault
+        y <- mkLocalDecl tc (nameStr "y") nat BDefault
+        let f = Const (primName p) []
+            ap1 a = App f a
+            ap2 a b = mkApp f [a, b]
+            eq a b = isDefEq tc a b
+            trueE = boolTrueE
+            falseE = boolFalseE
+            natC s = Const (nameOf ["Nat", s]) []
+        case p of
+          PNatPred -> allM id [eq (ap1 zero) zero, eq (ap1 (succE x)) x]
+          PNatAdd -> allM id [eq (ap2 x zero) x, eq (ap2 x (succE y)) (succE (ap2 x y))]
+          PNatSub -> allM id [ok PNatPred, eq (ap2 x zero) x, eq (ap2 x (succE y)) (App (natC "pred") (ap2 x y))]
+          PNatMul -> allM id [ok PNatAdd, eq (ap2 x zero) zero, eq (ap2 x (succE y)) (mkApp (natC "add") [ap2 x y, x])]
+          PNatPow -> allM id [ok PNatMul, eq (ap2 x zero) (succE zero), eq (ap2 x (succE y)) (mkApp (natC "mul") [ap2 x y, x])]
+          PNatBeq -> allM id [ eq (ap2 zero zero) trueE, eq (ap2 zero (succE y)) falseE
+                             , eq (ap2 (succE x) zero) falseE, eq (ap2 (succE x) (succE y)) (ap2 x y) ]
+          PNatBle -> allM id [ eq (ap2 zero zero) trueE, eq (ap2 zero (succE y)) trueE
+                             , eq (ap2 (succE x) zero) falseE, eq (ap2 (succE x) (succE y)) (ap2 x y) ]
+          _ -> allM (\(a, b, r) -> eq (ap2 (mkNatLit a) (mkNatLit b)) (mkNatLit r)) (samples p)
 
 -- | Values at which a primitive with no checkable clause form is exercised: div, mod and gcd are well-founded
 -- recursions and the bitwise operations recurse on a shifted argument, so an equation over free variables cannot
@@ -1501,26 +1543,31 @@ samples = \case
 -- characters. Both have to be what they are named.
 checkStringLiteralType :: Env -> IO Bool
 checkStringLiteralType env = do
-  ms <- findConst env (nameOf ["String"])
-  case ms of
-    Just ConstantInfo { ciLParams = [], ciKind = KInduct { kNumParams = 0, kNumIndices = 0 } } -> do
-      have <- mapM (containsConst env) [nameOf ["Char"], nameOf ["List"], nameOf ["Char", "ofNat"], nameOf ["List", "cons"], nameOf ["List", "nil"]]
-      if not (and have) then pure False else do
-        cname <- stringLiteralConstructor env
-        mc <- findConst env cname
-        case mc of
-          Just ci | null (ciLParams ci) -> do
-            let listChar = App (Const (nameOf ["List"]) [LZero]) (Const (nameOf ["Char"]) [])
-            t <- sameType env (ciType ci) (mkArrow listChar stringE)
-            if not t then pure False else do
-              r <- tryAny $ do
-                tc <- skipTC env
-                built <- stringLitToConstructor env "a"
-                ty <- check tc built
-                isDefEq tc ty stringE
-              case r of
-                Right b -> pure b
-                Left ex | Just (KernelError _) <- fromException ex -> pure False
-                        | otherwise -> throwIO ex
-          _ -> pure False
-    _ -> pure False
+  natOk <- primitiveOk env PNatLiteralType
+  if not natOk then pure False else do
+    ms <- findConst env (nameOf ["String"])
+    case ms of
+      Just si@ConstantInfo { ciLParams = [], ciKind = KInduct { kNumParams = 0, kNumIndices = 0 } }
+        | not (ciIsUnsafe si) -> do
+            strTypeOk <- sameType env (ciType si) (Sort (LSucc LZero))
+            if not strTypeOk then pure False else do
+              have <- mapM (containsConst env) [nameOf ["Char"], nameOf ["List"], nameOf ["Char", "ofNat"], nameOf ["List", "cons"], nameOf ["List", "nil"]]
+              if not (and have) then pure False else do
+                cname <- stringLiteralConstructor env
+                mc <- findConst env cname
+                case mc of
+                  Just ci | isSafePrimInfo ci -> do
+                    let listChar = App (Const (nameOf ["List"]) [LZero]) (Const (nameOf ["Char"]) [])
+                    t <- sameType env (ciType ci) (mkArrow listChar stringE)
+                    if not t then pure False else do
+                      r <- tryAny $ do
+                        tc <- skipTC env
+                        built <- stringLitToConstructor env "a"
+                        ty <- check tc built
+                        isDefEq tc ty stringE
+                      case r of
+                        Right b -> pure b
+                        Left ex | Just (KernelError _) <- fromException ex -> pure False
+                                | otherwise -> throwIO ex
+                  _ -> pure False
+      _ -> pure False

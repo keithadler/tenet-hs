@@ -27,6 +27,14 @@
       "outcome": "rejected"
     },
     {
+      "file": "sampled-primitive-body.ndjson",
+      "why": "Declares Nat.div returning 17, then bad : P 3 := h where h : P (Nat.div 17 5). Before fixing the inverted tcSkipPrims guard in shortcut, validating Nat.div via sample inputs evaluated Nat.div 17 5 with the native shortcut enabled and licensed the dishonest body.",
+      "rejects": "bad",
+      "defenseOff": "TENET_NO_PRIMITIVE_CHECK",
+      "found": "Real bug found by code inspection of shortcut and checkPrimCore.",
+      "outcome": "rejected"
+    },
+    {
       "file": "self-proof.ndjson",
       "why": "theorem selfProof : forall (p : Prop), p := selfProof. A theorem proved by itself proves anything, so this is a proof of False with no axioms. Accepted before 0.10.0 because the checker adds every declaration to the environment up front so workers can check out of order, and the ordering guard rejected only constants declared LATER, never a declaration referring to itself.",
       "rejects": "selfProof",
