@@ -65,6 +65,16 @@ for having more than one.
 
 ## The Lean Kernel Arena
 
+**13 December 2026, version 0.1.6.** The arena's board then showed 0.1.4 with one test against it: a timeout on
+`perf/loop-unfolded-once-bad`, a must-reject test with a 120 s limit (192 s here with 0.1.5). 0.1.6 rejects it in 33 s
+(the caches stopped losing entries; see the changelog), and gets all 238 must-accept and must-reject files of the
+suite published that day right (`lean-arena-tests.tar.gz`, run locally). Built and run as the arena does on GitHub's
+runners (`arena-library.yml`), against 0.1.5 on the same runner: `init` 69 s and 1.0 GB against 84 s and 0.77 GB;
+`mathlib` 0 failed both, 3,656 s and 12.25 GB of CPU and peak against 3,554 s and 12.59 GB. The pin bump is
+lean-kernel-arena#457. The large corpora other than `init` and `mathlib` were not re-run.
+
+The rest of this section is from earlier rounds.
+
 On the arena's own board (round commit `c6d13acb`, run on the arena's hardware, not this laptop), tenet-hs has a
 result for all 233 tests: **207 correct and 26 "either"** (the corner cases where either verdict is acceptable),
 the same breakdown as Tenet, with **no wrong answer, no decline, no error and no timeout**. That includes the
