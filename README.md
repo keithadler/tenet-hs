@@ -43,11 +43,11 @@ nothing here is evidence until it sits next to a run that *should* fail.
 | | |
 | --- | --- |
 | **Accepts** all of `Init` (Lean 4.35.0-rc4) | 57,919 declarations, 0 failed, 48 s on one core, 0.84 GB |
-| **Accepts** all of Mathlib on the arena's board | 5.8 GB, 110 M lines, accepted in 2746 s with a 12.3 GB peak (run by the arena; locally I checked slices of 128,265 and 405,144 declarations, 0 failed) |
+| **Accepts** all of Mathlib | 739,167 constants, 0 failed, 61 min of CPU with a 12.25 GB peak (0.1.6, built and run as the arena does, on a GitHub runner; the arena's own last run, 0.1.4: 54.6 min CPU, 11.6 GB) |
 | **Rejects** it when every theorem is given another theorem's proof | 41,378 rejected, **the identical 41,378 that Tenet rejects**; on the Mathlib slice, the identical 275,042 |
 | **Rejects** its [negative corpus](tests/fixtures/invalid) | 11 of 11, each at the one declaration it names, each defended case accepted in full with its defense off |
 | **Agrees** with Tenet on randomly damaged files | 350 variants, 3,023 rejections, 0 disagreements |
-| **Passes** the [Lean Kernel Arena](docs/arena.md) | all 233 tests with no wrong answer, decline, error or timeout, including `mathlib`, `cslib`, `cedar`, `con-leche` and `navier-stokes-euler` |
+| **Passes** the [Lean Kernel Arena](docs/arena.md)'s tests | 0.1.6: all 238 must-accept and must-reject files of the 13 December 2026 suite right, `perf/loop-unfolded-once-bad` in 33 s. The arena's board still shows 0.1.4, which timed out on that one test (a timeout counts against a checker); the bump is [lean-kernel-arena#457](https://github.com/leanprover/lean-kernel-arena/pull/457) |
 | **Re-derives** every recursor | compared field for field with the exporter's, for every inductive in `Init`, nested and mutual included |
 
 The fuzzer's first full run found **9 disagreements in 120 variants**, all one bug in how a rejected
@@ -143,10 +143,10 @@ arena's performance tests, and [design](docs/design.md#what-was-measured) says w
 ## Limitations
 
 - It reads lean4export NDJSON only. There is no `.olean` reader.
-- It is single-threaded and slow. `Init` takes under a minute, but all of Mathlib takes 46 minutes on the arena's runner,
-  14th of the 16 kernels that accept it, and it is the heaviest on the board in instructions. I could not run Mathlib
-  locally (lean4export stalled while exporting it on my laptop); the arena's run is the evidence.
-- It is slower than Tenet: two to five times on the arena's performance tests, and 6 times on `mathlib` (2746 s against 438 s).
+- It is single-threaded and slow. `Init` takes about a minute, but all of Mathlib takes about an hour of CPU (54.6 min on
+  the arena's last board, against 49.1 min for Tenet, which spreads it over cores, and 1.3 min for the fastest). Mathlib
+  is checked on GitHub's runners with `.github/workflows/arena-library.yml`, not locally.
+- It is slower than Tenet on the arena's performance tests: two to five times.
 - Like Tenet it does not accelerate `Nat.log2`, which only makes it slower on terms that use it.
 - Built and tested with one GHC version.
 
