@@ -12,7 +12,7 @@ module Tenet.Expr
   , pattern BVar, pattern FVar, pattern Sort, pattern Const, pattern App
   , pattern Lam, pattern Pi, pattern Let, pattern Lit, pattern Proj
   , exprHash, exprSize, looseBVarRange, hasLooseBVars, hasFVar, hasLevelParam
-  , ptrEq
+  , ptrEq, forgetKnownEqual
   , mkApp, mkAppList, mkRevApp, getAppFn, getAppArgs, getAppRevArgs, getAppNumArgs
   , isConstOf, isAppOfArity, mkArrow, mkProp, mkNatLit, mkStrLit, mkConstE
   , isNatLit, isStrLit, isBVarOf, isBinding
@@ -23,7 +23,8 @@ import Data.Bits (bit, shiftL, shiftR, testBit, xor, (.&.), (.|.))
 import qualified Data.Text as T
 import Control.Monad (when)
 import GHC.Exts (isTrue#, reallyUnsafePtrEquality#)
-import System.IO.Unsafe (unsafeDupablePerformIO)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
+import System.IO.Unsafe (unsafeDupablePerformIO, unsafePerformIO)
 import Tenet.HTable
 import Tenet.Level
 import Tenet.Name
@@ -213,7 +214,20 @@ instance Eq Expr where
     | ptrEq a b = True
     | iHash (infoOf a) /= iHash (infoOf b) = False
     | iSz (infoOf a) <= eqMemoThreshold = eqSmall a b
-    | otherwise = unsafeDupablePerformIO (do t <- newHTable; eqMemo t a b)
+    | otherwise = unsafeDupablePerformIO (readIORef knownEqualRef >>= \t -> eqMemo t a b)
+
+-- | Pairs of nodes, by identity, already shown structurally equal, kept across comparisons. Terms are immutable,
+-- so such a fact stays true; without it every cache lookup that meets two big, unshared but equal copies walks
+-- them again, which made the arena's @perf/loop-unfolded-once-bad@ time out (most of the run was these walks).
+-- The table is lossy and capped ('HTable'), and 'forgetKnownEqual' empties it between declarations. The checker
+-- is single-threaded.
+{-# NOINLINE knownEqualRef #-}
+knownEqualRef :: IORef (HTable (Expr, Expr))
+knownEqualRef = unsafePerformIO (newHTable >>= newIORef)
+
+-- | Empty the table of pairs known equal (see 'knownEqualRef'), so that it does not keep old terms alive.
+forgetKnownEqual :: IO ()
+forgetKnownEqual = newHTable >>= writeIORef knownEqualRef
 
 eqMemoThreshold :: Int
 eqMemoThreshold = 64

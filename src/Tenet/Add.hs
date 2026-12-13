@@ -20,6 +20,7 @@ import Tenet.TypeChecker
 -- reference algorithm, so the verdict reported is exactly the reference's.
 addDecl :: Env -> Declaration -> IO ()
 addDecl env d = do
+  forgetKnownEqual
   snap <- snapshotEnv env
   r <- try (addCoreDecl env d `catch` outOfStack)
   case r of
