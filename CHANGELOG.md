@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+The arena's `perf/loop-unfolded-once-bad` is rejected in 33 s instead of running past its 120 s timeout (192 s here).
+Two caches were losing what they had found. The hash tables were direct-mapped, so every collision dropped an entry, and
+the equalities and normal forms dropped this way were worked out again and again: a table now gives each hash a run of
+four slots, at the same memory. And the pairs of terms found structurally equal were forgotten after each comparison, so
+every cache lookup that met two big, equal but separate copies walked them again; they are now kept for the rest of the
+declaration. Each change alone gives 88 s or 186 s; together 33 s, with peak memory 160 MB. All 238 arena test exports
+come out right, and CI now fails if this one goes over 120 s.
+
 ## 0.1.5
 
 A binder annotation is stripped only if it means what its name says. `optParam`, `autoParam`, `outParam` and
