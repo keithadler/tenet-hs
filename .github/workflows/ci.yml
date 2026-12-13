@@ -45,3 +45,9 @@ jobs:
         run: |
           rm -rf suite/good/perf/magma-list-deep-n36.ndjson suite/good/perf/magma-list-pair-n21.ndjson
           env -i ARENA_TIMEOUT=300 PATH=/usr/bin:/bin tools/arena.sh suite "$PWD/tenet-hs-arena"
+      - name: perf/loop-unfolded-once-bad inside the arena's 120 s
+        # It used to run past the arena's timeout: the lossy caches dropped the equalities and normal forms it
+        # kept recomputing. It must be rejected, in time.
+        run: |
+          rc=0; timeout 120 ./tenet-hs-arena check suite/bad/perf/loop-unfolded-once-bad.ndjson --summary || rc=$?
+          echo "exit code $rc"; test "$rc" = 1

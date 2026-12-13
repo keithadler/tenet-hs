@@ -1,0 +1,66 @@
+name: Arena library
+# Checks one of the Lean Kernel Arena's whole-library tests (init, std, mathlib, ...) on the current commit,
+# built and run the way the arena does (packaging/arena/tenet-hs.yaml), with the arena's own tooling building
+# the project and exporting it. Run by hand: the libraries are too big for the CI on every push.
+on:
+  workflow_dispatch:
+    inputs:
+      test:
+        description: "Arena test name (tests/<name>.yaml)"
+        default: init
+      arena_rev:
+        description: "lean-kernel-arena commit"
+        default: master
+  # A push to arena-library/<test>[-anything] runs it too, on that test at arena master.
+  push:
+    branches: ['arena-library/**']
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.14.1"
+      - uses: astral-sh/setup-uv@v5
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build with plain ghc, as the arena does
+        run: |
+          ghc -O2 -isrc -iapp -outputdir arena-obj -o tenet-hs-arena \
+            -XGHC2021 -XPatternSynonyms -XViewPatterns -XLambdaCase -XBangPatterns \
+            -XOverloadedStrings -XMultiWayIf -XTupleSections \
+            -rtsopts "-with-rtsopts=-K2g -A64m" app/Main.hs
+      - name: Which test
+        id: t
+        env:
+          IN_TEST: ${{ inputs.test }}
+          IN_REV: ${{ inputs.arena_rev }}
+          REF: ${{ github.ref_name }}
+        run: |
+          t="$IN_TEST"; rev="$IN_REV"
+          if [ -z "$t" ]; then t="${REF#arena-library/}"; t="${t%%-*}"; rev=master; fi
+          echo "test=$t" >> "$GITHUB_OUTPUT"; echo "rev=${rev:-master}" >> "$GITHUB_OUTPUT"
+          echo "test $t at arena $rev"
+      - name: Build the arena test
+        run: |
+          git clone --depth 1 https://github.com/leanprover/lean-kernel-arena ../arena
+          cd ../arena && git fetch --depth 1 origin "${{ steps.t.outputs.rev }}" && git checkout FETCH_HEAD
+          uv run --with pyyaml lka.py build-test "${{ steps.t.outputs.test }}"
+          ls -la _build/tests/"${{ steps.t.outputs.test }}".ndjson
+          df -h /
+      - name: Check it
+        run: |
+          IN=../arena/_build/tests/"${{ steps.t.outputs.test }}".ndjson
+          gc=""
+          if [ "$(wc -c < "$IN")" -gt 1000000000 ]; then gc="-xn"; fi
+          /usr/bin/time -v ./tenet-hs-arena check "$IN" --summary +RTS $gc -M12g -RTS 2> time.txt; rc=$?
+          grep -E "Maximum resident|Elapsed|User time" time.txt
+          echo "exit code $rc"; exit $rc
