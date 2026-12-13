@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.6
 
 The arena's `perf/loop-unfolded-once-bad` is rejected in 33 s instead of running past its 120 s timeout (192 s here).
 Two caches were losing what they had found. The hash tables were direct-mapped, so every collision dropped an entry, and
