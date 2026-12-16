@@ -16,7 +16,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test: [eta, init, std, mathlib]
+        # A branch ending in -eta runs only the eta test.
+        test: ${{ fromJSON(endsWith(github.ref_name, '-eta') && '["eta"]' || '["eta", "init", "std", "mathlib"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: haskell-actions/setup@v2

@@ -7,8 +7,8 @@ namespace Eta3213
 section
 variable (P Q : Prop) (A : Type) (f : P → Q → A) (x : P ∧ Q)
 
-example : And.rec f ⟨x.1,x.2⟩ = f (And.left x) (And.right x) := rfl
-example : (And.rec f ⟨x.1,x.2⟩ : A) = And.rec f x := rfl
+theorem ex1 : And.rec f ⟨x.1,x.2⟩ = f (And.left x) (And.right x) := rfl
+theorem ex2 : (And.rec f ⟨x.1,x.2⟩ : A) = And.rec f x := rfl
 end
 
 set_option linter.defProp false
@@ -24,7 +24,7 @@ def tt : True := Omega _ .intro
 
 def f (h : True ∧ True) : Nat := And.rec (motive := fun _ => Nat) (fun _ _ => 1) h
 
-example : f (Omega _ ⟨.intro,.intro⟩) = 1 := rfl
+theorem ex3 : f (Omega _ ⟨.intro,.intro⟩) = 1 := rfl
 end Eta3213
 
 namespace Eta12520
@@ -34,7 +34,7 @@ structure T where
 
 variable (x : True → T)
 
-example : (T.mk (x True.intro).val) = (fun h => x h) := rfl
-example : (fun h => x h) = x := rfl
-example : (T.mk (x True.intro).val) = x := rfl
+theorem ex4 : (T.mk (x True.intro).val) = (fun h => x h) := rfl
+theorem ex5 : (fun h => x h) = x := rfl
+theorem ex6 : (T.mk (x True.intro).val) = x := rfl
 end Eta12520
