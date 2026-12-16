@@ -1,0 +1,49 @@
+name: Lean release check
+# Checks a new Lean release before the Arena moves to it: Init, Std and Mathlib exported with the release (and Mathlib
+# at its matching tag) by the Lean Kernel Arena's own tooling, plus lean-check/eta.lean, the release's kernel changes
+# from Lean's own tests. A push to lean-check/** runs it with the settings below.
+on:
+  push:
+    branches: ['lean-check/**']
+env:
+  LEAN_TOOLCHAIN: leanprover/lean4:v4.37.0
+  MATHLIB_REF: v4.37.0
+  MATHLIB_REV: b19a33db3379b26e9dd8e640ee93c4f0548fca0a
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [eta, init, std, mathlib]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.14.1"
+      - uses: astral-sh/setup-uv@v5
+      - name: Install elan
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build with plain ghc, as the arena does
+        run: |
+          ghc -O2 -isrc -iapp -outputdir arena-obj -o tenet-hs-arena \
+            -XGHC2021 -XPatternSynonyms -XViewPatterns -XLambdaCase -XBangPatterns \
+            -XOverloadedStrings -XMultiWayIf -XTupleSections \
+            -rtsopts "-with-rtsopts=-K2g -A64m" app/Main.hs
+      - name: Build and export the test
+        run: lean-check/prepare.sh ../arena "${{ matrix.test }}"
+      - name: Check it
+        run: |
+          IN=../arena/_build/tests/"${{ matrix.test }}".ndjson
+          lim=280m; [ "${{ matrix.test }}" = eta ] && lim=10m
+          gc=""; if [ "$(wc -c < "$IN")" -gt 1000000000 ]; then gc="-xn"; fi
+          /usr/bin/time -v timeout "$lim" ./tenet-hs-arena check "$IN" --summary +RTS $gc -M12g -RTS 2> time.txt; rc=$?
+          tail -20 time.txt | grep -E "Maximum resident|Elapsed|User time"; grep -v -E "^\s" time.txt | tail -5
+          echo "exit code $rc"; exit $rc
