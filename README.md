@@ -2,6 +2,8 @@
 
 **An independent Lean 4 kernel in Haskell, and a checker for Lean exports.**
 
+[![CI](https://github.com/keithadler/tenet-hs/actions/workflows/ci.yml/badge.svg)](https://github.com/keithadler/tenet-hs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/keithadler/tenet-hs)](https://github.com/keithadler/tenet-hs/releases/latest)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 tenet-hs re-implements the trusted core of the [Lean 4](https://lean-lang.org) theorem prover in
@@ -18,6 +20,8 @@ on .NET. It needs nothing beyond the libraries that ship with GHC.
 $ tenet-hs check Init.ndjson --summary
 OK: 57919 checked, 0 failed, 59349 constants, 48.1s
 ```
+
+The current version is 0.1.7 (17 December 2026). The [changelog](CHANGELOG.md) says what each version changed.
 
 ## Why another kernel
 
@@ -43,11 +47,11 @@ nothing here is evidence until it sits next to a run that *should* fail.
 | | |
 | --- | --- |
 | **Accepts** all of `Init` (Lean 4.35.0-rc4) | 57,919 declarations, 0 failed, 48 s on one core, 0.84 GB |
-| **Accepts** all of Mathlib | 739,167 constants, 0 failed, 61 min of CPU with a 12.25 GB peak (0.1.6, built and run as the arena does, on a GitHub runner; the arena's own last run, 0.1.4: 54.6 min CPU, 11.6 GB) |
+| **Accepts** all of Mathlib | 739,167 constants, 0 failed, 47.5 min of CPU with a 12.5 GB peak (0.1.7, built and run as the arena does, on a GitHub runner) |
 | **Rejects** it when every theorem is given another theorem's proof | 41,378 rejected, **the identical 41,378 that Tenet rejects**; on the Mathlib slice, the identical 275,042 |
-| **Rejects** its [negative corpus](tests/fixtures/invalid) | 11 of 11, each at the one declaration it names, each defended case accepted in full with its defense off |
+| **Rejects** its [negative corpus](tests/fixtures/invalid) | 14 of 14, each at the one declaration it names, each defended case accepted in full with its defense off |
 | **Agrees** with Tenet on randomly damaged files | 350 variants, 3,023 rejections, 0 disagreements |
-| **Passes** the [Lean Kernel Arena](docs/arena.md)'s tests | 0.1.6: all 238 must-accept and must-reject files of the 13 December 2026 suite right, `perf/loop-unfolded-once-bad` in 33 s. The arena's board still shows 0.1.4, which timed out on that one test (a timeout counts against a checker); the bump is [lean-kernel-arena#457](https://github.com/leanprover/lean-kernel-arena/pull/457) |
+| **Passes** the [Lean Kernel Arena](docs/arena.md)'s tests | 0.1.7: 236 correct and 0 wrong on the arena's published suite, run by CI on every push (two long `perf` tests are left out there). The bump to 0.1.7 is [lean-kernel-arena#488](https://github.com/leanprover/lean-kernel-arena/pull/488) |
 | **Re-derives** every recursor | compared field for field with the exporter's, for every inductive in `Init`, nested and mutual included |
 
 The fuzzer's first full run found **9 disagreements in 120 variants**, all one bug in how a rejected
@@ -95,7 +99,10 @@ granted.
 
 - **Primitives.** `Nat.add 2 2` reduces by adding two integers only if `Nat.add` satisfies its
   defining equations over free variables. A file that declares `Nat.add` as `fun a b => a` gets the
-  ordinary, slower, correct treatment.
+  ordinary, slower, correct treatment. `Nat.div`, `mod`, `gcd`, the bitwise operations and the shifts have no
+  such equations, so they are tested at sample values by unfolding, with every shortcut off. Before 0.1.7 that
+  test used the shortcut it was testing and passed any body; Mr-Nobody-Anonymous found it reading the source
+  ([#1](https://github.com/keithadler/tenet-hs/issues/1)).
 - **Literals.** A numeric literal means a number only if `Nat` is the two-constructor inductive
   type. Otherwise `3` would be a proof of whatever the file calls `Nat`.
 - **Self-reference.** A declaration is added only after it is checked, so a theorem cannot be proved
@@ -143,9 +150,11 @@ arena's performance tests, and [design](docs/design.md#what-was-measured) says w
 ## Limitations
 
 - It reads lean4export NDJSON only. There is no `.olean` reader.
-- It is single-threaded and slow. `Init` takes about a minute, but all of Mathlib takes about an hour of CPU (54.6 min on
-  the arena's last board, against 49.1 min for Tenet, which spreads it over cores, and 1.3 min for the fastest). Mathlib
-  is checked on GitHub's runners with `.github/workflows/arena-library.yml`, not locally.
+- It is single-threaded and slow. `Init` takes about a minute, and all of Mathlib takes about 48 minutes on a GitHub
+  runner, where the fastest checkers on the arena's board take a minute or two. Mathlib is checked on GitHub's runners
+  with `.github/workflows/arena-library.yml`, not locally.
+- [Issue 1](https://github.com/keithadler/tenet-hs/issues/1) lists smaller gaps in how literals are checked that are
+  still open.
 - It is slower than Tenet on the arena's performance tests: two to five times.
 - Like Tenet it does not accelerate `Nat.log2`, which only makes it slower on terms that use it.
 - Built and tested with one GHC version.

@@ -65,6 +65,13 @@ for having more than one.
 
 ## The Lean Kernel Arena
 
+**17 December 2026, version 0.1.7.** Two fixes (see the changelog): the sampled `Nat` primitives are checked with every
+shortcut off, and a type nested in a rejected, self-growing container is rejected instead of running forever (the
+arena's `bugs/nested-in-nonuniform`). CI on GitHub's runners: 236 correct, 0 wrong on the arena's published suite, and
+`perf/loop-unfolded-once-bad` rejected in 53 s. `mathlib`, built and run as the arena does (`arena-library.yml`):
+739,167 constants, 0 failed, 2,847 s of CPU and a 12.5 GB peak, no primitive refused. The pin bump is
+lean-kernel-arena#488. The other large corpora were not re-run.
+
 **13 December 2026, version 0.1.6.** The arena's board then showed 0.1.4 with one test against it: a timeout on
 `perf/loop-unfolded-once-bad`, a must-reject test with a 120 s limit (192 s here with 0.1.5). 0.1.6 rejects it in 33 s
 (the caches stopped losing entries; see the changelog), and gets all 238 must-accept and must-reject files of the
