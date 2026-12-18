@@ -41,7 +41,8 @@ and decides to from the name alone. Nothing checks that the constant called `Nat
 **What tenet-hs does:** takes the shortcut only for a constant whose behavior it has checked. `Nat.succ` is
 checked to be the constructor with the right type. `pred`, `add`, `sub`, `mul`, `pow`, `beq` and `ble` are
 checked against their defining equations over free variables (`add x 0 ≡ x`, `add x (succ y) ≡ succ (add x y)`, and so on). `div`, `mod`, `gcd`, the bitwise
-operations and the shifts are recursions with no clause form, so they are exercised at sampled values instead,
+operations and the shifts are recursions with no clause form, so they are exercised at sampled values instead (by
+unfolding, with every shortcut off),
 which detects a substituted implementation and does not prove agreement everywhere. A constant that fails is
 unfolded rather than rejected, so an unusual but honest prelude is checked slowly instead of refused.
 

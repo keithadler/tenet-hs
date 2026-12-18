@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+The check behind the `Nat.div`, `mod`, `gcd`, `land`, `lor`, `xor` and shift shortcuts checks something again. Those
+operations are tested at sample values, and while the samples were evaluated the shortcut itself was on, so any body of
+the right type passed and the kernel went on computing as if it were the real operation. A file whose `Nat.div` always
+answers 17 could be told that `Nat.div 17 5` is 3. Every shortcut is now off during the check. Found by
+Mr-Nobody-Anonymous (keithadler/tenet#7, keithadler/tenet-hs#1). It needs a file with its own `Nat.div`; no export of
+Lean's own library is affected, and all of `Init` still passes with no primitive refused.
+
+A type nested in a container that was itself rejected no longer runs forever. With `mk : Box (Box a) -> Box a`, `Box` is
+refused, and a later type with a field `Box Rose` needed an auxiliary type for `Box Rose`, `Box (Box Rose)` and so on. It
+is now refused too (arena `bugs/nested-in-nonuniform`).
+
 ## 0.1.6
 
 The arena's `perf/loop-unfolded-once-bad` is rejected in 33 s instead of running past its 120 s timeout (192 s here).
