@@ -577,6 +577,7 @@ elimNested env d = do
               Just (_, auxIName) ->
                 pure (Just (mkApp (mkApp (Const auxIName lvls) as) (drop iNparams args)))
               Nothing -> do
+                checkUniform (kAll (ciKind iVal)) iNparams
                 resRef <- newIORef Nothing
                 forM_ (kAll (ciKind iVal)) $ \jName -> do
                   jInfo <- getConst env jName
@@ -600,6 +601,16 @@ elimNested env d = do
                     pure (CtorDecl auxCName t2)
                   modifyIORef newTypes (++ [IndType auxJName auxJType auxCtors])
                 readIORef resRef >>= maybe (kerr "internal error: nested inductive replacement produced no result") (pure . Just)
+      -- A container that was rejected is still installed when checking goes on past a failure, and one whose constructors
+      -- apply it to something built from its own parameters (mk : Box (Box a) -> Box a) needs a new auxiliary type for
+      -- every one it gets, without end. A container that passed its own check has no such field.
+      checkUniform allNames np = forM_ allNames $ \jName -> do
+        jInfo <- getConst env jName
+        forM_ (case ciKind jInfo of KInduct { kCtors = cs } -> cs; _ -> []) $ \cName -> do
+          cInfo <- getConst env cName
+          when (growsParams allNames np (ciType cInfo)) $
+            kerr ("invalid nested inductive datatype '" ++ showN jName ++ "', its constructor '" ++ showN cName
+                  ++ "' applies it to arguments built from its own parameters")
       instantiatePiParams e ps = do
         let strip x [] = Just x
             strip (Pi _ _ _ b) (_ : more) = strip b more
@@ -627,6 +638,22 @@ elimNested env d = do
                , erAuxDecl = IndDecl (idLParams d) (idNumParams d) ts (idUnsafe d) }
   where
     fvIds = map (\case FVar i -> i; _ -> -1)
+
+-- | Does a constructor type with @np@ parameters apply one of the given types to a parameter that is not a bare
+-- parameter of the constructor but is built from one?
+growsParams :: [Name] -> Int -> Expr -> Bool
+growsParams names np = go np
+  where
+    go :: Int -> Expr -> Bool
+    go 0 b = findE occ b
+    go k (Pi _ _ _ b) = go (k - 1) b
+    go _ _ = False
+    occ t off = case getAppFn t of
+      Const c _ | c `elem` names -> any (built off) (take np (getAppArgs t))
+      _ -> False
+    built off a = case a of
+      BVar _ -> False
+      _ -> looseBVarRange a > off
 
 -- | Peel @n@ parameters off a Pi telescope, creating a local for each.
 getParams :: TC -> Expr -> Int -> IO (Expr, [Expr])

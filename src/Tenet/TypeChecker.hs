@@ -479,11 +479,12 @@ inferLit :: TC -> Literal -> IO Expr
 inferLit tc = \case
   NatLit n -> do
     checkNatSize (byteCount n)
-    ok <- shortcut tc PNatLiteralType
+    ok <- primitiveOk (tcEnv tc) PNatLiteralType
     unless ok $ kerr "a numeric literal needs Nat to be the inductive type it denotes, with constructors Nat.zero and Nat.succ; this environment declares something else under that name"
     pure natE
   StrLit _ -> do
-    ok <- shortcut tc PStringLiteralType
+    -- checking what String is may meet a string literal, so it cannot ask the same question again
+    ok <- if tcSkipPrims tc then pure True else primitiveOk (tcEnv tc) PStringLiteralType
     unless ok $ kerr "a string literal needs String to be the type it denotes, reachable from a list of characters; this environment declares something else under that name"
     pure stringE
 
@@ -808,8 +809,11 @@ getNatVal _ = 0
 
 -- | Whether the constant behind an accelerated path is the primitive it is named after. Dispatching on the name
 -- alone lets an export declare @Nat.add@ as something else and have the kernel compute addition anyway.
+--
+-- While a primitive is itself being checked ('skipTC') no shortcut is taken at all. The sampled ones are checked by
+-- evaluating them, and evaluating them by the shortcut would confirm any body whatever.
 shortcut :: TC -> Primitive -> IO Bool
-shortcut tc p = if tcSkipPrims tc then pure True else primitiveOk (tcEnv tc) p
+shortcut tc p = if tcSkipPrims tc then pure False else primitiveOk (tcEnv tc) p
 
 natArgs :: TC -> Expr -> IO (Maybe (Integer, Integer))
 natArgs tc (App (App _ a1) a2) = do
